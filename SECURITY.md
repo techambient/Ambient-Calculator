@@ -6,7 +6,7 @@ Ambient Calculator is committed to delivering a smooth, secure, and reliable use
 
 Ambient Calculator follows a structured update schedule to ensure continuous improvements, security, and stability.
 
-1. Feature Updates – Every 3-4 Months (Total receiving up to 3 times of updates)
+### 1. Feature Updates – Every 3-4 Months (Total receiving up to 3 times of updates)
 
 Ambient Calculator aims to deliver feature updates **every 3-4 months during the 1 year of support window**. These updates may include:
 
@@ -15,7 +15,7 @@ Ambient Calculator aims to deliver feature updates **every 3-4 months during the
 - User interface and user experience enhancements.
 - Performance and optimisation improvements.
 
-2. Security & Maintenance Updates – Every 6 Months (Total receiving up to 2 times of updates)
+### 2. Security & Maintenance Updates – Every 6 Months (Total receiving up to 2 times of updates)
 
 Security and maintenance updates are scheduled **every 6 months** to maintain the application's reliability and security. These updates may include:
 
@@ -24,7 +24,7 @@ Security and maintenance updates are scheduled **every 6 months** to maintain th
 - Compatibility updates.
 - General maintenance and performance enhancements.
 
-3. Extended Support – Beyond the Initial 1-Year Support Period
+### 3. Extended Support – Beyond the Initial 1-Year Support Period
 
 Following the completion of the initial 1-year support period, Ambient Calculator **may** receive extended support updates to maintain its security, stability, and compatibility.
 
