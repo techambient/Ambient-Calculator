@@ -2,6 +2,7 @@ package com.ambient.calculator2
 
 import android.app.Application
 import android.content.Context
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -13,6 +14,19 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.*
 
+class SyntaxErrorException(message: String) : Exception(message)
+
+data class DisplayState(
+    val display: String,
+    val result: String,
+    val cursorPosition: Int = 0
+)
+
+data class UpdateInfo(
+    val latestVersion: String,
+    val changelog: String
+)
+
 class CalculatorViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = application.getSharedPreferences("calculator_prefs", Context.MODE_PRIVATE)
 
@@ -20,6 +34,12 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
         private set
 
     var result by mutableStateOf("")
+        private set
+
+    var errorMessage by mutableStateOf("")
+        private set
+
+    var cursorPosition by mutableIntStateOf(0)
         private set
 
     var livePreview by mutableStateOf("")
@@ -46,10 +66,13 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
     var isKeepAwakeEnabled by mutableStateOf(prefs.getBoolean("keep_awake_enabled", false))
         private set
 
-    var isHandwritingEnabled by mutableStateOf(prefs.getBoolean("handwriting_enabled", false))
+    var isGradientBackgroundEnabled by mutableStateOf(prefs.getBoolean("gradient_background_enabled", true))
         private set
 
-    var history by mutableStateOf(listOf<HistoryItem>())
+    var history by mutableStateOf(loadCompressedHistory())
+        private set
+
+    var updateInfo by mutableStateOf<UpdateInfo?>(null)
         private set
 
     private var previewJob: Job? = null
@@ -91,48 +114,36 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
                 isKeepAwakeEnabled = !isKeepAwakeEnabled
                 prefs.edit().putBoolean("keep_awake_enabled", isKeepAwakeEnabled).apply()
             }
-            is CalculatorAction.ToggleHandwriting -> {
-                isHandwritingEnabled = !isHandwritingEnabled
-                prefs.edit().putBoolean("handwriting_enabled", isHandwritingEnabled).apply()
+            is CalculatorAction.ToggleGradientBackground -> {
+                isGradientBackgroundEnabled = !isGradientBackgroundEnabled
+                prefs.edit().putBoolean("gradient_background_enabled", isGradientBackgroundEnabled).apply()
             }
             is CalculatorAction.Function -> enterFunction(action.function)
             is CalculatorAction.Constant -> enterConstant(action.constant)
             is CalculatorAction.Sign -> changeSign()
-            is CalculatorAction.ClearHistory -> history = emptyList()
+            is CalculatorAction.ClearHistory -> {
+                history = emptyList()
+                saveCompressedHistory(emptyList())
+            }
+            is CalculatorAction.DeleteHistoryItem -> {
+                val updated = history.filterNot { it.timestamp == action.item.timestamp && it.expression == action.item.expression }
+                history = updated
+                saveCompressedHistory(updated)
+            }
             is CalculatorAction.SelectHistory -> {
+                saveStateForUndo()
                 display = action.item.expression
                 result = action.item.result
+                cursorPosition = display.length
                 updatePreview(immediate = true)
             }
-            is CalculatorAction.InsertScannedText -> {
-                // Map common handwriting/OCR symbols to calculator operators
-                val mappedText = action.text
-                    .replace("×", "*")
-                    .replace("x", "*")
-                    .replace("X", "*")
-                    .replace("÷", "/")
-                    .replace(":", "/")
-                    .replace("−", "-")
-                    .replace(",", ".")
-                    .replace(" ", "")
-                
-                val cleaned = mappedText.filter { 
-                    it.isDigit() || isOperator(it) || it == '(' || it == ')' || it == '.' || it == 'π' || it == 'e' 
-                }
-
-                if (cleaned.isNotEmpty()) {
-                    // Append if current display is not a static result
-                    if (result.isNotEmpty() && display == result) {
-                        display = cleaned
-                        result = ""
-                    } else {
-                        display += cleaned
-                    }
-                }
-                updatePreview(immediate = true)
+            is CalculatorAction.MoveCursor -> {
+                cursorPosition = action.position.coerceIn(0, display.length)
             }
+            is CalculatorAction.Undo -> undo()
+            is CalculatorAction.Redo -> redo()
         }
-        if (action !is CalculatorAction.Calculate && action !is CalculatorAction.SelectHistory && action !is CalculatorAction.InsertScannedText) {
+        if (action !is CalculatorAction.Calculate && action !is CalculatorAction.SelectHistory && action !is CalculatorAction.Undo && action !is CalculatorAction.Redo && action !is CalculatorAction.MoveCursor) {
             updatePreview(immediate = false)
         }
     }
@@ -162,93 +173,236 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    private val undoStack = ArrayDeque<DisplayState>()
+    private val redoStack = ArrayDeque<DisplayState>()
+
+    private fun saveStateForUndo() {
+        val currentState = DisplayState(display, result, cursorPosition)
+        if (undoStack.isEmpty() || undoStack.last() != currentState) {
+            undoStack.addLast(currentState)
+            if (undoStack.size > 50) {
+                undoStack.removeFirst()
+            }
+        }
+        redoStack.clear()
+    }
+
+    private fun undo() {
+        if (undoStack.isNotEmpty()) {
+            redoStack.addLast(DisplayState(display, result, cursorPosition))
+            val previousState = undoStack.removeLast()
+            display = previousState.display
+            result = previousState.result
+            cursorPosition = previousState.cursorPosition.coerceIn(0, display.length)
+            updatePreview(immediate = true)
+        }
+    }
+
+    private fun redo() {
+        if (redoStack.isNotEmpty()) {
+            undoStack.addLast(DisplayState(display, result, cursorPosition))
+            val nextState = redoStack.removeLast()
+            display = nextState.display
+            result = nextState.result
+            cursorPosition = nextState.cursorPosition.coerceIn(0, display.length)
+            updatePreview(immediate = true)
+        }
+    }
+
+    private fun insertTextAtCursor(textToInsert: String) {
+        if (result == "Error") {
+            result = ""
+        }
+        errorMessage = ""
+        val pos = cursorPosition.coerceIn(0, display.length)
+        display = display.substring(0, pos) + textToInsert + display.substring(pos)
+        cursorPosition = pos + textToInsert.length
+    }
+
+    private fun deleteTextAtCursor() {
+        if (result == "Error") {
+            result = ""
+        }
+        errorMessage = ""
+        val pos = cursorPosition.coerceIn(0, display.length)
+        if (pos > 0 && display.isNotEmpty()) {
+            display = display.substring(0, pos - 1) + display.substring(pos)
+            cursorPosition = pos - 1
+        }
+    }
+
     private fun enterNumber(number: Int) {
+        saveStateForUndo()
         if (result.isNotEmpty() && display == result) {
             display = ""
             result = ""
+            cursorPosition = 0
         }
-        display += number.toString()
+        insertTextAtCursor(number.toString())
     }
 
     private fun enterOperator(operator: String) {
+        saveStateForUndo()
         if (display.isEmpty()) {
-            if (operator == "-") display += operator
+            if (operator == "-") insertTextAtCursor("-")
             return
         }
-        if (isOperator(display.last())) {
-            display = display.dropLast(1) + operator
-        } else if (display.last() != '(') {
-            display += operator
+        val pos = cursorPosition.coerceIn(0, display.length)
+        if (pos > 0 && isOperator(display[pos - 1])) {
+            display = display.substring(0, pos - 1) + operator + display.substring(pos)
+            cursorPosition = pos
+        } else {
+            insertTextAtCursor(operator)
         }
     }
 
     private fun enterFunction(function: String) {
-        if (display.isNotEmpty() && (display.last().isDigit() || display.last() == ')' || display.last() == 'π' || display.last() == 'e')) {
-            display += "*"
+        saveStateForUndo()
+        val pos = cursorPosition.coerceIn(0, display.length)
+        if (pos > 0 && (display[pos - 1].isDigit() || display[pos - 1] == ')' || display[pos - 1] == 'π' || display[pos - 1] == 'e')) {
+            insertTextAtCursor("*$function(")
+        } else {
+            insertTextAtCursor("$function(")
         }
-        display += "$function("
     }
 
     private fun enterConstant(constant: String) {
-        if (display.isNotEmpty() && (display.last().isDigit() || display.last() == ')' || display.last() == 'π' || display.last() == 'e')) {
-            display += "*"
+        saveStateForUndo()
+        val pos = cursorPosition.coerceIn(0, display.length)
+        if (pos > 0 && (display[pos - 1].isDigit() || display[pos - 1] == ')' || display[pos - 1] == 'π' || display[pos - 1] == 'e')) {
+            insertTextAtCursor("*$constant")
+        } else {
+            insertTextAtCursor(constant)
         }
-        display += constant
     }
 
     private fun enterDecimal() {
-        if (display.isEmpty() || isOperator(display.last()) || display.last() == '(') {
-            display += "0."
+        saveStateForUndo()
+        if (display.isEmpty()) {
+            insertTextAtCursor("0.")
             return
         }
-        val lastPart = display.split(Regex("[+\\-*/^()%]")).last()
-        if (lastPart.isEmpty()) {
-            display += "0."
-        } else if (!lastPart.contains(".")) {
-            display += "."
+        val pos = cursorPosition.coerceIn(0, display.length)
+        if (pos == 0 || isOperator(display[pos - 1]) || display[pos - 1] == '(') {
+            insertTextAtCursor("0.")
+        } else {
+            insertTextAtCursor(".")
         }
     }
 
     private fun clear() {
+        saveStateForUndo()
         display = ""
         result = ""
+        cursorPosition = 0
+        errorMessage = ""
     }
 
     private fun clearEntry() {
+        saveStateForUndo()
         display = ""
+        cursorPosition = 0
+        errorMessage = ""
     }
 
     private fun backspace() {
-        if (display.isNotEmpty()) {
-            display = display.dropLast(1)
-        }
+        saveStateForUndo()
+        deleteTextAtCursor()
     }
 
     private fun changeSign() {
+        saveStateForUndo()
         if (display.startsWith("-")) {
             display = display.substring(1)
+            cursorPosition = (cursorPosition - 1).coerceAtLeast(0)
         } else {
             display = "-$display"
+            cursorPosition += 1
         }
     }
 
     private fun calculate() {
         if (display.isEmpty()) return
+        saveStateForUndo()
         try {
             val evalResult = ExpressionEvaluator(display, isBusinessMode).evaluate()
             val formattedResult = formatResult(evalResult)
             
-            // Add to history only if not in incognito mode
             if (!isIncognitoMode) {
-                history = listOf(HistoryItem(display, formattedResult)) + history
+                val updatedHistory = listOf(HistoryItem(display, formattedResult)) + history
+                history = updatedHistory
+                saveCompressedHistory(updatedHistory)
             }
             
             result = formattedResult
             display = formattedResult 
+            cursorPosition = display.length
+            errorMessage = ""
             livePreview = "" 
+        } catch (e: SyntaxErrorException) {
+            result = "Error"
+            errorMessage = e.message ?: "Syntax Error"
+            livePreview = ""
         } catch (e: Exception) {
             result = "Error"
+            errorMessage = e.message ?: "Invalid Expression"
             livePreview = ""
+        }
+    }
+
+    private fun saveCompressedHistory(items: List<HistoryItem>) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                if (items.isEmpty()) {
+                    prefs.edit().remove("compressed_history").apply()
+                    return@launch
+                }
+                
+                val sb = StringBuilder()
+                for (item in items) {
+                    sb.append(item.expression).append('\u001F')
+                      .append(item.result).append('\u001F')
+                      .append(item.timestamp).append('\u001E')
+                }
+                
+                val inputBytes = sb.toString().toByteArray(Charsets.UTF_8)
+                val bos = java.io.ByteArrayOutputStream()
+                java.util.zip.GZIPOutputStream(bos).use { gzip ->
+                    gzip.write(inputBytes)
+                }
+                val compressedBytes = bos.toByteArray()
+                val encodedString = android.util.Base64.encodeToString(compressedBytes, android.util.Base64.NO_WRAP)
+                
+                prefs.edit().putString("compressed_history", encodedString).apply()
+            } catch (e: Exception) { }
+        }
+    }
+
+    private fun loadCompressedHistory(): List<HistoryItem> {
+        val encodedString = prefs.getString("compressed_history", null) ?: return emptyList()
+        return try {
+            val compressedBytes = android.util.Base64.decode(encodedString, android.util.Base64.NO_WRAP)
+            val bis = java.io.ByteArrayInputStream(compressedBytes)
+            val decompressedBytes = java.util.zip.GZIPInputStream(bis).use { gzip ->
+                gzip.readBytes()
+            }
+            val text = String(decompressedBytes, Charsets.UTF_8)
+            val resultList = mutableListOf<HistoryItem>()
+            
+            val recordTokens = text.split('\u001E')
+            for (token in recordTokens) {
+                if (token.isEmpty()) continue
+                val fields = token.split('\u001F')
+                if (fields.size >= 3) {
+                    val expr = fields[0]
+                    val res = fields[1]
+                    val ts = fields[2].toLongOrNull() ?: System.currentTimeMillis()
+                    resultList.add(HistoryItem(expr, res, ts))
+                }
+            }
+            resultList
+        } catch (e: Exception) {
+            emptyList()
         }
     }
 
@@ -261,6 +415,57 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
             val formatted = "%.10f".format(value).trimEnd('0').trimEnd('.')
             if (formatted == "-0") "0" else formatted
         }
+    }
+
+    fun checkForUpdates(context: Context) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val url = java.net.URL("https://techambient.github.io/Ambient-Calculator/version_update.txt")
+                val conn = url.openConnection() as java.net.HttpURLConnection
+                conn.connectTimeout = 4000
+                conn.readTimeout = 4000
+                conn.requestMethod = "GET"
+
+                if (conn.responseCode == 200) {
+                    val versionText = conn.inputStream.bufferedReader().use { it.readText() }.trim()
+                    val latestVerNum = versionText.toDoubleOrNull()
+
+                    if (latestVerNum != null) {
+                        if (latestVerNum > 4.0) {
+                            var changelogText = ""
+                            try {
+                                val cgUrl = java.net.URL("https://techambient.github.io/Ambient-Calculator/version_cg.txt")
+                                val cgConn = cgUrl.openConnection() as java.net.HttpURLConnection
+                                cgConn.connectTimeout = 4000
+                                cgConn.readTimeout = 4000
+                                if (cgConn.responseCode == 200) {
+                                    changelogText = cgConn.inputStream.bufferedReader().use { it.readText() }.trim()
+                                }
+                                cgConn.disconnect()
+                            } catch (e: Exception) {
+                                changelogText = "New features and improvements available."
+                            }
+
+                            val info = UpdateInfo(latestVersion = versionText, changelog = changelogText)
+                            launch(Dispatchers.Main) {
+                                updateInfo = info
+                            }
+                        } else {
+                            launch(Dispatchers.Main) {
+                                android.widget.Toast.makeText(context.applicationContext, "You're up to date", android.widget.Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                }
+                conn.disconnect()
+            } catch (e: Exception) {
+                // If unreachable or timed out, just simply ignore this action
+            }
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        updateInfo = null
     }
 
     private fun isOperator(char: Char): Boolean {
@@ -288,14 +493,17 @@ sealed class CalculatorAction {
     object Sign : CalculatorAction()
     object ClearHistory : CalculatorAction()
     data class SelectHistory(val item: HistoryItem) : CalculatorAction()
-    data class InsertScannedText(val text: String) : CalculatorAction()
+    data class DeleteHistoryItem(val item: HistoryItem) : CalculatorAction()
     object ToggleBusinessMode : CalculatorAction()
     object ToggleAmoledMode : CalculatorAction()
     object ToggleIncognitoMode : CalculatorAction()
     object ToggleHaptic : CalculatorAction()
     object ToggleAutoCopy : CalculatorAction()
     object ToggleKeepAwake : CalculatorAction()
-    object ToggleHandwriting : CalculatorAction()
+    object ToggleGradientBackground : CalculatorAction()
+    object Undo : CalculatorAction()
+    object Redo : CalculatorAction()
+    data class MoveCursor(val position: Int) : CalculatorAction()
 }
 
 class ExpressionEvaluator(private val expression: String, private val isBusinessMode: Boolean = false) {
@@ -317,9 +525,26 @@ class ExpressionEvaluator(private val expression: String, private val isBusiness
     }
 
     fun evaluate(): Double {
+        if (expression.isBlank()) return 0.0
+        
+        val openCount = expression.count { it == '(' }
+        val closeCount = expression.count { it == ')' }
+        if (openCount > closeCount) {
+            throw SyntaxErrorException("Missing closing bracket ')'")
+        } else if (closeCount > openCount) {
+            throw SyntaxErrorException("Unmatched closing bracket ')'")
+        }
+
+        val trimmed = expression.trimEnd()
+        if (trimmed.isNotEmpty() && trimmed.last() in listOf('+', '-', '*', '/', '^')) {
+            throw SyntaxErrorException("Incomplete expression")
+        }
+
         nextChar()
         val x = parseExpression()
-        if (pos < expression.length) throw RuntimeException("Unexpected: " + ch.toChar())
+        if (pos < expression.length) throw SyntaxErrorException("Unexpected '${ch.toChar()}'")
+        if (x.isNaN()) throw SyntaxErrorException("Domain error")
+        if (x.isInfinite()) throw SyntaxErrorException("Cannot divide by zero")
         return x
     }
 
@@ -354,7 +579,11 @@ class ExpressionEvaluator(private val expression: String, private val isBusiness
                 x *= parseFactor()
             } else if (eat('/'.toInt())) {
                 lastWasPercent = false
-                x /= parseFactor()
+                val divisor = parseFactor()
+                if (divisor == 0.0) {
+                    throw SyntaxErrorException("Cannot divide by zero")
+                }
+                x /= divisor
             } else return x
         }
     }
@@ -367,10 +596,17 @@ class ExpressionEvaluator(private val expression: String, private val isBusiness
         val startPos = this.pos
         if (eat('('.toInt())) {
             x = parseExpression()
-            eat(')'.toInt())
+            if (!eat(')'.toInt())) {
+                throw SyntaxErrorException("Missing closing bracket ')'")
+            }
         } else if ((ch >= '0'.toInt() && ch <= '9'.toInt()) || ch == '.'.toInt()) {
             while ((ch >= '0'.toInt() && ch <= '9'.toInt()) || ch == '.'.toInt()) nextChar()
-            x = expression.substring(startPos, this.pos).toDouble()
+            val numStr = expression.substring(startPos, this.pos)
+            try {
+                x = numStr.toDouble()
+            } catch (e: Exception) {
+                throw SyntaxErrorException("Invalid number format '$numStr'")
+            }
         } else if (ch >= 'a'.toInt() && ch <= 'z'.toInt() || ch == 'π'.toInt() || ch == 'e'.toInt()) {
             while (ch >= 'a'.toInt() && ch <= 'z'.toInt() || ch == 'π'.toInt() || ch == 'e'.toInt()) nextChar()
             val func = expression.substring(startPos, this.pos)
@@ -384,14 +620,23 @@ class ExpressionEvaluator(private val expression: String, private val isBusiness
                     "sin" -> sin(Math.toRadians(x))
                     "cos" -> cos(Math.toRadians(x))
                     "tan" -> tan(Math.toRadians(x))
-                    "log" -> log10(x)
-                    "ln" -> ln(x)
-                    "sqrt" -> sqrt(x)
-                    else -> throw RuntimeException("Unknown function: $func")
+                    "log" -> {
+                        if (x <= 0) throw SyntaxErrorException("Logarithm of non-positive number")
+                        log10(x)
+                    }
+                    "ln" -> {
+                        if (x <= 0) throw SyntaxErrorException("Logarithm of non-positive number")
+                        ln(x)
+                    }
+                    "sqrt" -> {
+                        if (x < 0) throw SyntaxErrorException("Square root of negative number")
+                        sqrt(x)
+                    }
+                    else -> throw SyntaxErrorException("Unknown function '$func'")
                 }
             }
         } else {
-            throw RuntimeException("Unexpected: " + ch.toChar())
+            throw SyntaxErrorException("Unexpected character '${ch.toChar()}'")
         }
 
         if (eat('^'.toInt())) x = x.pow(parseFactor())
