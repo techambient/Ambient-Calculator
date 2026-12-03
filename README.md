@@ -6,8 +6,8 @@
 
 <img width="200" src="icon.png" alt="Ambient Calculator" align="center">
 
-# Ambient Calculator
-Best open source AI-powered, modern, dynamic and beautiful calculator for Android tablet, phone and foldables. 
+# Ambient Calculator v4
+Best open source lightweight, powerful, modern and dynamic calculator for Android tablet, phone and foldables. 
 
 [![License](https://img.shields.io/github/license/techambient/Ambient-Calculator?style=for-the-badge)](LICENSE)
 [![Platform](https://img.shields.io/badge/Android-10%2B-34A853?style=for-the-badge)]()
@@ -17,19 +17,26 @@ Best open source AI-powered, modern, dynamic and beautiful calculator for Androi
 
 ## 📖 Features
 
-* None permissions required for Minimal version, Camera required for OCR (Full version)
-* Offline AI powered math to result OCR
-* Offline Handwriting-to-math (Preview)
-* Lightweight, only 1.8MB (Minimal Edition)! 
-* AMOLED, Dark, Light, Material You and Google Material 3 theme
+### Major Features
+* None permissions required
+* Lightweight, only ~1.8MB! 
+* AMOLED, Dark, Light, Material You and Google Material 3 themes
 * Scientific mode
 * History
-* Business Mode
 * Optimised for phone (single panel) and tablet (dual panel)
 * Quick settings tile + small calculator widget
 * Fast Speed
 * Zero Ads & Zero Tracking
 * 100% Offline
+
+### Useful Features
+* Business Mode: Treat A+B% as A+(A*B/100)
+* AMOLED Mode: Conserve battery life with a pure black theme.
+* Incognito Mode: Stops saving calculation history and blocks screenshot and screen recording.
+* Haptic Feedback: Vibrates when pressing button.
+* Auto Copy Results: Automatically copy calculation results to device clipboard when pressing "=".
+* Keep Device Awake: Prevent screen from turning off when using calculator.
+* Soft Gradient Background: Enables smooth and beautiful gradient effects for better UI.
 
 ## ⚠️ Requirements
 
@@ -43,9 +50,9 @@ Best open source AI-powered, modern, dynamic and beautiful calculator for Androi
 <img src="pl.jpeg" width="100%"/>
 <img src="foldables.jpeg" width="100%"/>
 
-## 📸 Math-to-result OCR
+## 🔋 Battery Saving with AMOLED Mode
 
-<img src="scanner.jpeg" width="30%"/>
+<img src="amoled.jpeg" width="100%"/>
 
 ## 🆚 Ambient Calculator VS OpenCalc and yetCalc
 
@@ -84,5 +91,5 @@ This project is licensed under [MIT License](/LICENSE)
 1) Is Ambient Calculator beats OpenCalc or yetCalc in tablet UI? <br>
    Answer: Yes, you can see the above section to see the broken UI.
 
-2) Is Ambient Calculator (Minimal Edition) also known as "World Lightest Material UI Calculator"?
+2) Is Ambient Calculator also known as "World Lightest Material UI Calculator"?
    <br> Answer: Yes, Ambient Calculator (~1.8MB) beats OpenCalc (~2.2MB) and Fossify Calculator (~3MB). 
